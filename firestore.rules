@@ -4,6 +4,7 @@ rules_version = '2';
 //
 // Existing app traffic is unchanged:
 //   users/{uid}  get + set {data, ts, email, widgetKey} by that signed-in user only.
+//   users/{uid}/notifications/{doc}  that same user only (push token and nudge prefs).
 // The iPhone widget reads one hard-to-guess document and cannot list the collection.
 //
 // Apple Health shortcuts write one document per workout:
@@ -43,6 +44,10 @@ service cloud.firestore {
 
     match /users/{uid} {
       allow read, write: if request.auth != null && request.auth.uid == uid;
+
+      match /notifications/{docId} {
+        allow read, write: if request.auth != null && request.auth.uid == uid;
+      }
     }
 
     match /widget/{key} {

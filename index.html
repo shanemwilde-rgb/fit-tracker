@@ -1102,6 +1102,11 @@ body[data-theme="volt"] .scan-btn:hover,
 body[data-theme="volt"] .cf-submit:hover,
 body[data-theme="volt"] .ds-btn:hover,
 body[data-theme="volt"] .weight-log-btn:hover{opacity:1;}
+.notify-note{font-size:13px;color:var(--muted);line-height:1.45;margin:0 0 10px;}
+.notify-row{display:flex;align-items:center;gap:8px;margin-top:10px;}
+.notify-row span{flex:1;font-size:14px;font-weight:600;}
+.notify-row input[type="time"]{background:var(--bg);color:var(--ink);border:1px solid var(--border);border-radius:8px;padding:6px 8px;font-size:14px;}
+.notify-setup{font-size:13px;font-weight:700;color:var(--orange);margin-bottom:8px;}
 </style>
 </head>
 <body>
@@ -1325,6 +1330,10 @@ body[data-theme="volt"] .weight-log-btn:hover{opacity:1;}
       <h3>❤️ Apple Health</h3>
       <div class="chart-sub">Workouts from the iPhone Health app add their active calories to Burned. The shortcut has no login — this secret key is how it is allowed to write.</div>
       <div id="health-body"></div>
+    </div>
+    <div class="chart-card" style="margin-top:10px" id="notify-card">
+      <h3>🔔 Notifications</h3>
+      <div id="notify-body"></div>
     </div>
     <div class="chart-card" style="margin-top:10px">
       <h3>🎨 Theme</h3>
@@ -3420,6 +3429,9 @@ const FIREBASE_CONFIG = {
   messagingSenderId: "1030780450026",
   appId: "1:1030780450026:web:aaf15e52cc04a93d2b5393"
 };
+// Public Web Push key. Firebase Console → Project settings → Cloud Messaging →
+// Web Push certificates → Key pair. Not a secret. Leave empty until Shane pastes it.
+const FIREBASE_VAPID_KEY = '';
 let fbUser=null, fbDb=null, fbReady=false, pushTimer=null;
 async function initSync() {
   renderSyncCard();
@@ -3534,6 +3546,129 @@ function renderSyncCard() {
   }
   try { renderWidgetCard(); } catch(e) {}
   try { renderHealthCard(); } catch(e) {}
+  try { renderNotifyCard(); } catch(e) {}
+}
+// ══════════════════════════════════════
+// WEB PUSH (opt-in; token lives under the signed-in user)
+// ══════════════════════════════════════
+function defaultPushPrefs() {
+  return {
+    food: { on: true, time: '12:30' },
+    workout: { on: true, time: '17:30' },
+    streak: { on: true, time: '20:00' }
+  };
+}
+function pushPrefs() {
+  const base = defaultPushPrefs();
+  const saved = ST && ST.pushPrefs;
+  if(!saved) return base;
+  ['food','workout','streak'].forEach(k => {
+    if(!saved[k]) return;
+    base[k].on = saved[k].on !== false;
+    if(/^\d{2}:\d{2}$/.test(saved[k].time || '')) base[k].time = saved[k].time;
+  });
+  return base;
+}
+function pushStandalone() {
+  try {
+    const q = window.matchMedia ? window.matchMedia('(display-mode: standalone)') : null;
+    return !!(window.navigator && window.navigator.standalone) || !!(q && q.matches);
+  } catch(e) { return false; }
+}
+function pushIsIos() {
+  return /iphone|ipad|ipod/i.test(navigator.userAgent || '');
+}
+function openTabFromLocation() {
+  const tab = (location.hash || '').replace(/^#/, '');
+  if(tab === 'nutrition' || tab === 'workout' || tab === 'plan' || tab === 'progress') {
+    try { openScreenTab(tab); } catch(e) {}
+  }
+}
+function readPushForm() {
+  const prefs = defaultPushPrefs();
+  ['food','workout','streak'].forEach(k => {
+    const box = document.getElementById('push-on-'+k);
+    const time = document.getElementById('push-time-'+k);
+    if(box) prefs[k].on = !!box.checked;
+    if(time && /^\d{2}:\d{2}$/.test(time.value)) prefs[k].time = time.value;
+  });
+  return prefs;
+}
+async function savePushPrefsFromForm() {
+  const prefs = readPushForm();
+  if(!ST || typeof ST !== 'object') return;
+  ST.pushPrefs = prefs;
+  save();
+  if(!fbUser || !fbDb) {
+    showToast('Saved on this phone. Sign in so the nudges can be sent.');
+    return;
+  }
+  try {
+    await fbDb.collection('users').doc(fbUser.uid).collection('notifications').doc('settings')
+      .set({ prefs: prefs, updatedAt: Date.now() }, { merge: true });
+    showToast('Notification times saved');
+  } catch(e) {
+    showToast('Saved on this phone. Cloud save failed.');
+  }
+}
+async function allowPush() {
+  if(!FIREBASE_VAPID_KEY) { showToast('Notifications are not set up yet'); return; }
+  if(!fbReady || !fbUser) { showToast('Sign in with Google first'); return; }
+  if(!('Notification' in window) || !('serviceWorker' in navigator)) {
+    showToast('This browser cannot show notifications');
+    return;
+  }
+  if(pushIsIos() && !pushStandalone()) {
+    showToast('Open Fit Tracker from the Home Screen icon first');
+    return;
+  }
+  const perm = await Notification.requestPermission();
+  renderNotifyCard();
+  if(perm !== 'granted') { showToast('Notifications stayed off'); return; }
+  try {
+    await loadScript('https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging-compat.js');
+    const messaging = firebase.messaging();
+    const reg = await navigator.serviceWorker.ready;
+    const token = await messaging.getToken({ vapidKey: FIREBASE_VAPID_KEY, serviceWorkerRegistration: reg });
+    if(!token) { showToast('No token yet. Try Allow again.'); return; }
+    const prefs = readPushForm();
+    ST.pushPrefs = prefs;
+    save();
+    const ref = fbDb.collection('users').doc(fbUser.uid).collection('notifications').doc('settings');
+    const snap = await ref.get();
+    const prev = (snap.exists && snap.data() && snap.data().tokens) || [];
+    const tokens = prev.filter(t => t && t !== token).slice(-7).concat([token]);
+    await ref.set({ tokens: tokens, prefs: prefs, updatedAt: Date.now() }, { merge: true });
+    showToast('This phone can receive nudges');
+  } catch(e) {
+    showToast('Could not turn on notifications');
+  }
+  renderNotifyCard();
+}
+function renderNotifyCard() {
+  const el = document.getElementById('notify-body');
+  if(!el) return;
+  const prefs = pushPrefs();
+  const ready = !!FIREBASE_VAPID_KEY;
+  const iosBlock = pushIsIos() && !pushStandalone();
+  const rows = [
+    ['food', 'No food logged yet'],
+    ['workout', 'No workout yet'],
+    ['streak', 'Food streak at risk']
+  ].map(([k, label]) => `
+    <label class="notify-row">
+      <span>${label}</span>
+      <input type="time" id="push-time-${k}" value="${prefs[k].time}" onchange="savePushPrefsFromForm()">
+      <input type="checkbox" id="push-on-${k}" ${prefs[k].on ? 'checked' : ''} onchange="savePushPrefsFromForm()">
+    </label>`).join('');
+  el.innerHTML = `
+    <p class="notify-note">On iPhone, add Fit Tracker to the Home Screen and open it from that icon. iOS 16.4 or newer. Nothing is requested until you tap Allow.</p>
+    ${ready ? '' : '<div class="notify-setup">Not set up yet. The Web Push key still needs to be added to the app.</div>'}
+    ${iosBlock ? '<p class="notify-note">This page is in the browser. Allow works after you open the Home Screen icon.</p>' : ''}
+    ${fbUser ? '' : '<p class="notify-note">Sign in with Google above so this phone is saved to your account.</p>'}
+    <button type="button" class="weight-log-btn" style="width:100%" onclick="allowPush()" ${ready ? '' : 'disabled'}>Allow notifications</button>
+    ${rows}
+    <p class="notify-note" style="margin-top:12px">Workout nudges only go out on days that have a planned workout. Each nudge is sent at most once a day. A test is sent from GitHub: Actions, Push nudges, Run workflow, and turn test on.</p>`;
 }
 // ══════════════════════════════════════
 // IPHONE WIDGET (Scriptable reads widget/{key}; never blocks the app)
@@ -4988,6 +5123,16 @@ function guideRender() {
   renderProgress();
   renderThemes();
   applyProfileUI();
+  try { renderNotifyCard(); } catch(e) {}
+  try { openTabFromLocation(); } catch(e) {}
+  if('serviceWorker' in navigator){
+    navigator.serviceWorker.addEventListener('message', ev => {
+      const url = ev.data && ev.data.url;
+      if(!url) return;
+      const hash = String(url).split('#')[1] || '';
+      if(hash){ location.hash = hash; openTabFromLocation(); }
+    });
+  }
   if(!ST.profile) setTimeout(openProfile, 500); // first-run: ask for your own goals
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {

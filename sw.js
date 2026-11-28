@@ -3,7 +3,7 @@
 // so a home-screen app can keep an old index.html (and the old tab bar) for
 // the whole 10 minutes. The app shell is fetched with cache: 'no-store'.
 // The cache below is only the offline fallback.
-const CACHE = 'fit-tracker-v21';
+const CACHE = 'fit-tracker-v22';
 
 self.addEventListener('install', e => {
   e.waitUntil(self.skipWaiting());
@@ -22,6 +22,44 @@ function isAppShell(url, request) {
   const path = url.pathname;
   return /\/$/.test(path) || /\.(?:html|js|css)$/.test(path);
 }
+
+function pushPayload(event) {
+  let payload = {};
+  try { payload = event.data ? event.data.json() : {}; } catch (e) {
+    try { payload = { body: event.data ? event.data.text() : '' }; } catch (e2) {}
+  }
+  const note = payload.notification || {};
+  const data = payload.data || payload;
+  return {
+    title: note.title || data.title || 'Fit Tracker',
+    body: note.body || data.body || '',
+    url: data.url || (payload.fcmOptions && payload.fcmOptions.link) || './'
+  };
+}
+
+self.addEventListener('push', event => {
+  const msg = pushPayload(event);
+  event.waitUntil(self.registration.showNotification(msg.title, {
+    body: msg.body,
+    icon: 'icon-192.png',
+    badge: 'icon-192.png',
+    data: { url: msg.url }
+  }));
+});
+
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  const url = (event.notification.data && event.notification.data.url) || './';
+  event.waitUntil(clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
+    for (const client of list) {
+      if (client.url.indexOf(self.location.origin) === 0 && 'focus' in client) {
+        client.postMessage({ type: 'open-tab', url: url });
+        return client.focus();
+      }
+    }
+    if (clients.openWindow) return clients.openWindow(url);
+  }));
+});
 
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;
