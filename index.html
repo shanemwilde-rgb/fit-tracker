@@ -937,8 +937,13 @@ html.standalone .bnav{min-height:72px;}
   position:fixed;inset:0;z-index:460;display:none;flex-direction:column;
   background:var(--bg);color:var(--ink);
   padding:calc(14px + env(safe-area-inset-top, 0px)) 16px calc(18px + env(safe-area-inset-bottom, 0px));
+  overflow:hidden;
 }
 .guide.open{display:flex;}
+/* The workout page under the overlay is taller than the phone. Lock it so
+   the active session does not show the document scrollbar. */
+html.guide-on,
+html.guide-on body{overflow:hidden;}
 .guide svg{stroke:currentColor;fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;}
 .guide-top{display:flex;align-items:center;gap:8px;}
 .guide-icon{
@@ -975,7 +980,27 @@ html.standalone .bnav{min-height:72px;}
   border:none;border-radius:16px;background:var(--navy);color:var(--on-accent);
   font-size:20px;font-weight:800;padding:16px;cursor:pointer;width:100%;
 }
-.guide-stage{flex:1;display:flex;flex-direction:column;}
+.guide-stage{flex:1;display:flex;flex-direction:column;min-height:0;}
+/* Active-set density only. The "Set 1 of 4" kicker is unchanged.
+   These overrides keep the set, the form-video button, and the rest timer
+   inside a phone viewport (including standalone safe areas). */
+.guide-stage .guide-title{font-size:24px;line-height:1.02;margin:4px 0 2px;}
+.guide-stage .guide-note{margin:2px 0 4px;line-height:1.25;}
+.guide-stage .guide-ss{margin-top:2px;}
+.guide-stage .guide-pips{margin:4px 0 6px;}
+.guide-stage .guide-fields{margin:6px 0;}
+.guide-stage .guide-fields input{padding:11px 12px;font-size:20px;}
+.guide-stage .guide-form{
+  flex:0 0 auto;width:100%;min-height:44px;margin-top:2px;
+  display:flex;align-items:center;justify-content:center;
+}
+.guide-stage .guide-check{height:56px;min-height:48px;margin-top:8px;font-size:18px;padding:10px 16px;}
+.guide-stage .guide-nav{margin-top:8px;}
+.guide-stage .guide-rest{padding:2px 0 0;}
+.guide-stage .guide-rest b{font-size:40px;}
+.guide-stage .guide-chips{flex-wrap:nowrap;margin:4px 0 6px;}
+.guide-stage .guide-chips button,
+.guide-stage .guide-skip{min-height:44px;padding:8px 8px;flex:1 1 0;}
 .guide-fields{display:flex;gap:10px;margin:12px 0;}
 .guide-fields label{flex:1;display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted);font-weight:600;}
 .guide-fields input{
@@ -4719,6 +4744,7 @@ function openGuide(ei) {
   const root = document.getElementById('guide');
   root.classList.add('open');
   root.setAttribute('aria-hidden', 'false');
+  document.documentElement.classList.add('guide-on');
   guideBind();
   if (st.g.running) guideArm();
   guideRender();
@@ -4736,6 +4762,7 @@ function guideExit() {
   const root = document.getElementById('guide');
   root.classList.remove('open');
   root.setAttribute('aria-hidden', 'true');
+  document.documentElement.classList.remove('guide-on');
   try { buildWorkout(); } catch(e) {}
   try { renderWorkoutCal(); } catch(e) {}
   try { updatePRs(); } catch(e) {}
@@ -5084,6 +5111,7 @@ function guideRender() {
       <label>Weight<input id="guide-w" inputmode="decimal" value="${esc(s.w)}" oninput="guideEdit('w', this.value)"></label>
       <label>Reps<input id="guide-r" inputmode="decimal" value="${esc(s.r)}" oninput="guideEdit('r', this.value)"></label>
     </div>
+    <button type="button" class="exa guide-form" data-name="${esc(ex.name)}" onclick="openVideo(this.getAttribute('data-name'))">▶ Form Video</button>
     <button type="button" class="guide-check ${s.done?'on':''}" onclick="guideComplete()"><svg viewBox="0 0 24 24"><path d="M5 12.5 9.5 17 19 7"/></svg>${s.done ? 'Done' : 'Complete set'}</button>
     <div class="guide-nav">
       <button type="button" onclick="guideNudge(-1)" aria-label="Previous set"><svg viewBox="0 0 24 24"><path d="M15 6 9 12l6 6"/></svg></button>
